@@ -45,6 +45,8 @@ ALLOWED_DOMAINS = (
     "instagram.com",
     "youtube.com",
     "youtu.be",
+    "x.com",
+    "twitter.com",
 )
 
 
@@ -153,7 +155,7 @@ async def start(
 
     await update.effective_message.reply_text(
         "أهلاً بك في Video Downloader Yemen 🎬\n"
-        "أرسل رابط فيديو عام من Facebook أو TikTok أو Instagram أو YouTube.\n"
+        "أرسل رابط فيديو عام من Facebook أو TikTok أو Instagram أو YouTube أو X.\n"
         "للاستخراج الصوتي أرسل /mp3 ثم الرابط.\n"
         "استخدم فقط المحتوى الذي تملك حق تنزيله."
     )
@@ -167,7 +169,7 @@ async def help_cmd(
         return
 
     await update.effective_message.reply_text(
-        "أرسل رابطاً عاماً.\n"
+        "أرسل رابطاً عاماً من Facebook أو TikTok أو Instagram أو YouTube أو X.\n"
         "للصوت: /mp3 ثم الرابط."
     )
 
@@ -188,7 +190,7 @@ async def download_and_send(
 
     if not valid_url(url):
         await update.effective_message.reply_text(
-            "أرسل رابطاً صحيحاً من Facebook أو TikTok أو Instagram أو YouTube."
+            "أرسل رابطاً صحيحاً من Facebook أو TikTok أو Instagram أو YouTube أو X."
         )
         return
 
