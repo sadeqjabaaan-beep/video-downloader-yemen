@@ -30,8 +30,10 @@ log = logging.getLogger("vdy")
 TOKEN = os.environ["BOT_TOKEN"]
 WEBHOOK_SECRET = os.environ["WEBHOOK_SECRET"]
 RENDER_EXTERNAL_URL = os.environ["RENDER_EXTERNAL_URL"].rstrip("/")
+
 MAX_FILE_MB = int(os.getenv("MAX_FILE_MB", "45"))
 MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024
+
 WEBHOOK_PATH = "/telegram-webhook"
 
 CHANNEL_USERNAME = "@VideoDownloaderYemen"
@@ -41,22 +43,29 @@ ALLOWED_DOMAINS = (
     "facebook.com",
     "fb.watch",
     "tiktok.com",
-    "vm.tiktok.com",
     "instagram.com",
     "youtube.com",
     "youtu.be",
     "x.com",
     "twitter.com",
+    "t.co",
 )
 
 
 def valid_url(url: str) -> bool:
     try:
-        host = (urlparse(url).hostname or "").lower()
+        parsed = urlparse(url.strip())
+
+        if parsed.scheme not in ("http", "https"):
+            return False
+
+        host = (parsed.hostname or "").lower()
+
         return any(
             host == domain or host.endswith("." + domain)
             for domain in ALLOWED_DOMAINS
         )
+
     except Exception:
         return False
 
@@ -70,7 +79,13 @@ async def is_subscribed(
             chat_id=CHANNEL_USERNAME,
             user_id=user_id,
         )
-        return member.status in ("member", "administrator", "creator")
+
+        return member.status in (
+            "member",
+            "administrator",
+            "creator",
+        )
+
     except Exception:
         log.exception("Could not verify channel membership")
         return False
@@ -105,10 +120,12 @@ async def require_subscription(
     ])
 
     await message.reply_text(
-        "لاستخدام Video Downloader Yemen يجب الاشتراك في قناتنا أولاً.\n"
+        "لاستخدام Video Downloader Yemen يجب الاشتراك "
+        "في قناتنا أولاً.\n"
         "اشترك في القناة ثم اضغط «تحقّق من الاشتراك».",
         reply_markup=keyboard,
     )
+
     return False
 
 
@@ -122,8 +139,10 @@ async def subscription_callback(
     if await is_subscribed(context, query.from_user.id):
         await query.edit_message_text(
             "✅ تم التحقق من اشتراكك.\n"
-            "أرسل رابط الفيديو الآن، أو أرسل /mp3 ثم الرابط لاستخراج الصوت."
+            "أرسل رابط الفيديو الآن، أو أرسل /mp3 ثم الرابط "
+            "لاستخراج الصوت."
         )
+
     else:
         keyboard = InlineKeyboardMarkup([
             [
@@ -141,7 +160,8 @@ async def subscription_callback(
         ])
 
         await query.edit_message_text(
-            "لم يظهر اشتراكك بعد. اشترك في القناة أولاً ثم أعد التحقق.",
+            "لم يظهر اشتراكك بعد. اشترك في القناة أولاً "
+            "ثم أعد التحقق.",
             reply_markup=keyboard,
         )
 
@@ -154,9 +174,11 @@ async def start(
         return
 
     await update.effective_message.reply_text(
-        "أهلاً بك في Video Downloader Yemen 🎬\n"
-        "أرسل رابط فيديو عام من Facebook أو TikTok أو Instagram أو YouTube أو X.\n"
-        "للاستخراج الصوتي أرسل /mp3 ثم الرابط.\n"
+        "أهلاً بك في Video Downloader Yemen 🎬\n\n"
+        "أرسل رابط فيديو عام من:\n"
+        "Facebook أو TikTok أو Instagram أو YouTube أو X.\n\n"
+        "لاستخراج الصوت أرسل:\n"
+        "/mp3 ثم الرابط.\n\n"
         "استخدم فقط المحتوى الذي تملك حق تنزيله."
     )
 
@@ -169,8 +191,10 @@ async def help_cmd(
         return
 
     await update.effective_message.reply_text(
-        "أرسل رابطاً عاماً من Facebook أو TikTok أو Instagram أو YouTube أو X.\n"
-        "للصوت: /mp3 ثم الرابط."
+        "أرسل رابط فيديو عام من Facebook أو TikTok "
+        "أو Instagram أو YouTube أو X.\n\n"
+        "لاستخراج الصوت:\n"
+        "/mp3 ثم الرابط."
     )
 
 
@@ -182,19 +206,21 @@ async def download_and_send(
     if not await require_subscription(update, context):
         return
 
-    url = (
-        " ".join(context.args)
-        if audio and context.args
-        else (update.effective_message.text or "").strip()
-    )
+    message = update.effective_message
+
+    if audio:
+        url = " ".join(context.args).strip()
+    else:
+        url = (message.text or "").strip()
 
     if not valid_url(url):
-        await update.effective_message.reply_text(
-            "أرسل رابطاً صحيحاً من Facebook أو TikTok أو Instagram أو YouTube أو X."
+        await message.reply_text(
+            "أرسل رابطاً صحيحاً من Facebook أو TikTok "
+            "أو Instagram أو YouTube أو X (Twitter)."
         )
         return
 
-    await update.effective_message.reply_text(
+    status_message = await message.reply_text(
         "⏳ جارٍ فحص الرابط وتجهيز الملف..."
     )
 
@@ -213,8 +239,9 @@ async def download_and_send(
             "no_warnings": True,
             "restrictfilenames": True,
             "max_filesize": MAX_FILE_BYTES,
-            "socket_timeout": 25,
+            "socket_timeout": 30,
             "retries": 2,
+            "fragment_retries": 2,
         }
 
         if audio:
@@ -226,6 +253,7 @@ async def download_and_send(
                     "preferredquality": "192",
                 }],
             })
+
         else:
             opts.update({
                 "format": (
@@ -248,8 +276,9 @@ async def download_and_send(
             ]
 
             if not candidates:
-                await update.effective_message.reply_text(
-                    "لم أتمكن من استخراج الملف. قد يكون الرابط خاصاً أو غير مدعوم."
+                await status_message.edit_text(
+                    "لم أتمكن من استخراج الملف. "
+                    "قد يكون الرابط خاصاً أو غير مدعوم."
                 )
                 return
 
@@ -259,21 +288,23 @@ async def download_and_send(
             )
 
             if file_path.stat().st_size > MAX_FILE_BYTES:
-                await update.effective_message.reply_text(
+                await status_message.edit_text(
                     f"حجم الملف أكبر من الحد ({MAX_FILE_MB} MB). "
                     "جرّب فيديو أقصر."
                 )
                 return
 
+            await status_message.delete()
+
             with file_path.open("rb") as f:
                 if audio:
-                    await update.effective_message.reply_audio(
+                    await message.reply_audio(
                         audio=f,
                         filename=file_path.name,
                         caption="تم استخراج الصوت 🎵",
                     )
                 else:
-                    await update.effective_message.reply_video(
+                    await message.reply_video(
                         video=f,
                         filename=file_path.name,
                         caption="تم تجهيز الفيديو 🎬",
@@ -281,38 +312,57 @@ async def download_and_send(
 
         except Exception:
             log.exception("Download failed")
-            await update.effective_message.reply_text(
-                "تعذر تحميل هذا الرابط. قد يكون المحتوى خاصاً، "
-                "أو يتطلب تسجيل دخول، أو غير متاح للتنزيل، "
-                "أو تجاوز حد الحجم."
-            )
+
+            try:
+                await status_message.edit_text(
+                    "تعذر تحميل هذا الرابط.\n"
+                    "قد يكون المحتوى خاصاً أو يتطلب تسجيل دخول، "
+                    "أو أن المنصة تمنع التنزيل، أو أن الملف "
+                    "تجاوز حد الحجم.\n"
+                    "جرّب رابطاً عاماً آخر."
+                )
+            except Exception:
+                await message.reply_text(
+                    "تعذر تحميل الرابط. جرّب رابطاً عاماً آخر."
+                )
 
 
 async def video_handler(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    await download_and_send(update, context, audio=False)
+    await download_and_send(
+        update,
+        context,
+        audio=False,
+    )
 
 
 async def mp3_handler(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    await download_and_send(update, context, audio=True)
+    await download_and_send(
+        update,
+        context,
+        audio=True,
+    )
 
 
 bot_app = Application.builder().token(TOKEN).build()
 
 bot_app.add_handler(CommandHandler("start", start))
+
 bot_app.add_handler(
     CallbackQueryHandler(
         subscription_callback,
         pattern="^check_subscription$",
     )
 )
+
 bot_app.add_handler(CommandHandler("help", help_cmd))
 bot_app.add_handler(CommandHandler("mp3", mp3_handler))
+
 bot_app.add_handler(
     MessageHandler(
         filters.TEXT & ~filters.COMMAND,
@@ -338,6 +388,7 @@ async def lifespan(app: FastAPI):
 
     try:
         yield
+
     finally:
         await bot_app.bot.delete_webhook()
         await bot_app.stop()
@@ -370,7 +421,10 @@ async def telegram_webhook(request: Request):
         "",
     )
 
-    if not hmac.compare_digest(supplied, WEBHOOK_SECRET):
+    if not hmac.compare_digest(
+        supplied,
+        WEBHOOK_SECRET,
+    ):
         raise HTTPException(
             status_code=403,
             detail="forbidden",
@@ -383,6 +437,7 @@ async def telegram_webhook(request: Request):
 
     except Exception:
         log.exception("Webhook update failed")
+
         raise HTTPException(
             status_code=400,
             detail="bad update",
