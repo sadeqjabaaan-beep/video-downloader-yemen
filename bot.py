@@ -8,6 +8,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
+import uvicorn
+import yt_dlp
+
 from fastapi import FastAPI, Request, HTTPException
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ChatAction
@@ -19,12 +22,12 @@ from telegram.ext import (
     CallbackQueryHandler,
     filters,
 )
-import yt_dlp
 
 logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     level=logging.INFO,
 )
+
 log = logging.getLogger("vdy")
 
 TOKEN = os.environ["BOT_TOKEN"]
@@ -142,7 +145,6 @@ async def subscription_callback(
             "أرسل رابط الفيديو الآن، أو أرسل /mp3 ثم الرابط "
             "لاستخراج الصوت."
         )
-
     else:
         keyboard = InlineKeyboardMarkup([
             [
@@ -253,7 +255,6 @@ async def download_and_send(
                     "preferredquality": "192",
                 }],
             })
-
         else:
             opts.update({
                 "format": (
@@ -437,10 +438,20 @@ async def telegram_webhook(request: Request):
 
     except Exception:
         log.exception("Webhook update failed")
-
         raise HTTPException(
             status_code=400,
             detail="bad update",
         )
 
     return {"ok": True}
+
+
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", "10000"))
+
+    uvicorn.run(
+        "bot:api",
+        host="0.0.0.0",
+        port=port,
+        log_level="info",
+    )
