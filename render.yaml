@@ -1,14 +1,16 @@
 services:
-  - type: worker
+  - type: web
     name: video-downloader-yemen
     runtime: python
     buildCommand: pip install -r requirements.txt
-    startCommand: python bot.py
+    startCommand: uvicorn bot:api --host 0.0.0.0 --port $PORT
     plan: free
     envVars:
       - key: BOT_TOKEN
         sync: false
       - key: ADMIN_ID
+        value: "7365557835"
+      - key: WEBHOOK_SECRET
         sync: false
       - key: MAX_FILE_MB
         value: "45"

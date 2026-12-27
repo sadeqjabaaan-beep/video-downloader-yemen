@@ -2,9 +2,12 @@ import os
 import asyncio
 import logging
 import tempfile
+import hmac
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
+from fastapi import FastAPI, Request, HTTPException
 from telegram import Update
 from telegram.constants import ChatAction
 from telegram.ext import Application, CommandHandler, MessageHandler, ContextTypes, filters
@@ -12,18 +15,21 @@ import yt_dlp
 
 logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    level=logging.INFO
+    level=logging.INFO,
 )
 log = logging.getLogger("vdy")
 
 TOKEN = os.environ["BOT_TOKEN"]
 ADMIN_ID = int(os.environ["ADMIN_ID"])
+WEBHOOK_SECRET = os.environ["WEBHOOK_SECRET"]
+RENDER_EXTERNAL_URL = os.environ["RENDER_EXTERNAL_URL"].rstrip("/")
 MAX_FILE_MB = int(os.getenv("MAX_FILE_MB", "45"))
 MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024
+WEBHOOK_PATH = "/telegram-webhook"
 
 ALLOWED_DOMAINS = (
     "facebook.com", "fb.watch", "tiktok.com", "vm.tiktok.com",
-    "instagram.com", "youtube.com", "youtu.be"
+    "instagram.com", "youtube.com", "youtu.be",
 )
 
 def valid_url(url: str) -> bool:
@@ -34,11 +40,10 @@ def valid_url(url: str) -> bool:
         return False
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
-    if user.id != ADMIN_ID:
-        await update.message.reply_text("هذا البوت قيد التجربة الخاصة حالياً.")
+    if update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text("هذا البوت قيد التجربة الخاصة حالياً.")
         return
-    await update.message.reply_text(
+    await update.effective_message.reply_text(
         "أهلاً بك في Video Downloader Yemen 🎬\n"
         "أرسل رابط فيديو عام من Facebook أو TikTok أو Instagram أو YouTube.\n"
         "للاستخراج الصوتي أرسل /mp3 ثم الرابط.\n"
@@ -47,23 +52,26 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
-        await update.message.reply_text("البوت قيد التجربة الخاصة.")
+        await update.effective_message.reply_text("البوت قيد التجربة الخاصة.")
         return
-    await update.message.reply_text("أرسل رابطاً عاماً. للصوت: /mp3 ثم الرابط.")
+    await update.effective_message.reply_text("أرسل رابطاً عاماً. للصوت: /mp3 ثم الرابط.")
 
 async def download_and_send(update: Update, context: ContextTypes.DEFAULT_TYPE, audio=False):
-    user = update.effective_user
-    if user.id != ADMIN_ID:
-        await update.message.reply_text("هذا البوت قيد التجربة الخاصة حالياً.")
+    if update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text("هذا البوت قيد التجربة الخاصة حالياً.")
         return
 
-    url = " ".join(context.args) if audio and context.args else update.message.text.strip()
+    url = " ".join(context.args) if audio and context.args else (update.effective_message.text or "").strip()
     if not valid_url(url):
-        await update.message.reply_text("أرسل رابطاً صحيحاً من Facebook أو TikTok أو Instagram أو YouTube.")
+        await update.effective_message.reply_text(
+            "أرسل رابطاً صحيحاً من Facebook أو TikTok أو Instagram أو YouTube."
+        )
         return
 
-    await update.message.reply_text("⏳ جارٍ فحص الرابط وتجهيز الملف...")
-    await context.bot.send_chat_action(chat_id=update.effective_chat.id, action=ChatAction.UPLOAD_DOCUMENT)
+    await update.effective_message.reply_text("⏳ جارٍ فحص الرابط وتجهيز الملف...")
+    await context.bot.send_chat_action(
+        chat_id=update.effective_chat.id, action=ChatAction.UPLOAD_DOCUMENT
+    )
 
     with tempfile.TemporaryDirectory() as tmp:
         output = str(Path(tmp) / "%(title).80s.%(ext)s")
@@ -88,7 +96,7 @@ async def download_and_send(update: Update, context: ContextTypes.DEFAULT_TYPE, 
             })
         else:
             opts.update({
-                "format": "best[ext=mp4][filesize<45M]/best[filesize<45M]/best",
+                "format": f"best[ext=mp4][filesize<{MAX_FILE_MB}M]/best[filesize<{MAX_FILE_MB}M]/best",
                 "merge_output_format": "mp4",
             })
 
@@ -100,24 +108,30 @@ async def download_and_send(update: Update, context: ContextTypes.DEFAULT_TYPE, 
 
             candidates = [p for p in Path(tmp).iterdir() if p.is_file()]
             if not candidates:
-                await update.message.reply_text("لم أتمكن من استخراج الملف. قد يكون الرابط خاصاً أو غير مدعوم.")
+                await update.effective_message.reply_text(
+                    "لم أتمكن من استخراج الملف. قد يكون الرابط خاصاً أو غير مدعوم."
+                )
                 return
 
             file_path = max(candidates, key=lambda p: p.stat().st_size)
             if file_path.stat().st_size > MAX_FILE_BYTES:
-                await update.message.reply_text(
+                await update.effective_message.reply_text(
                     f"حجم الملف أكبر من الحد التجريبي ({MAX_FILE_MB} MB). جرّب فيديو أقصر."
                 )
                 return
 
             with file_path.open("rb") as f:
                 if audio:
-                    await update.message.reply_audio(audio=f, filename=file_path.name, caption="تم استخراج الصوت 🎵")
+                    await update.effective_message.reply_audio(
+                        audio=f, filename=file_path.name, caption="تم استخراج الصوت 🎵"
+                    )
                 else:
-                    await update.message.reply_video(video=f, filename=file_path.name, caption="تم تجهيز الفيديو 🎬")
-        except Exception as exc:
+                    await update.effective_message.reply_video(
+                        video=f, filename=file_path.name, caption="تم تجهيز الفيديو 🎬"
+                    )
+        except Exception:
             log.exception("Download failed")
-            await update.message.reply_text(
+            await update.effective_message.reply_text(
                 "تعذر تحميل هذا الرابط. قد يكون المحتوى خاصاً، أو يتطلب تسجيل دخول، "
                 "أو غير متاح للتنزيل، أو تجاوز حد الحجم."
             )
@@ -128,14 +142,50 @@ async def video_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def mp3_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await download_and_send(update, context, audio=True)
 
-def main():
-    app = Application.builder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("help", help_cmd))
-    app.add_handler(CommandHandler("mp3", mp3_handler))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, video_handler))
-    log.info("Video Downloader Yemen bot starting")
-    app.run_polling(drop_pending_updates=True)
+bot_app = Application.builder().token(TOKEN).build()
+bot_app.add_handler(CommandHandler("start", start))
+bot_app.add_handler(CommandHandler("help", help_cmd))
+bot_app.add_handler(CommandHandler("mp3", mp3_handler))
+bot_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, video_handler))
 
-if __name__ == "__main__":
-    main()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await bot_app.initialize()
+    await bot_app.start()
+    webhook_url = RENDER_EXTERNAL_URL + WEBHOOK_PATH
+    await bot_app.bot.set_webhook(
+        url=webhook_url,
+        secret_token=WEBHOOK_SECRET,
+        drop_pending_updates=True,
+    )
+    log.info("Webhook configured: %s", webhook_url)
+    try:
+        yield
+    finally:
+        await bot_app.bot.delete_webhook()
+        await bot_app.stop()
+        await bot_app.shutdown()
+
+api = FastAPI(title="Video Downloader Yemen", lifespan=lifespan)
+
+@api.get("/")
+async def root():
+    return {"service": "Video Downloader Yemen", "status": "running"}
+
+@api.get("/health")
+async def health():
+    return {"ok": True}
+
+@api.post(WEBHOOK_PATH)
+async def telegram_webhook(request: Request):
+    supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not hmac.compare_digest(supplied, WEBHOOK_SECRET):
+        raise HTTPException(status_code=403, detail="forbidden")
+    try:
+        payload = await request.json()
+        update = Update.de_json(payload, bot_app.bot)
+        await bot_app.process_update(update)
+    except Exception:
+        log.exception("Webhook update failed")
+        raise HTTPException(status_code=400, detail="bad update")
+    return {"ok": True}
